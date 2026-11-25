@@ -265,6 +265,42 @@ RUN npm install -g "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" "@playwright/cli@
 # directory (server/execpriv_unix.go); the browsers installed above stay in root's
 # cache, which /root's 0711 lets the executor reach.
 ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
+
+# Non-recon capabilities the recon-oriented layer above leaves out, so a worker can
+# verify a finding instead of only hypothesising it: credential testing and hashing
+# (hydra, john + starter wordlists, hashcat), WAF identification (wafw00f), firmware
+# and file carving (binwalk, foremost, steghide), local binary inspection
+# (gdb, binutils, strace) for the artifacts a hunt actually downloads, a small
+# wordlist set (dirb's common.txt) for the fuzzers, and an SMB client for internal
+# surfaces. Kept in their own layer, after bbot and Playwright, so adding a package
+# here costs one apt run instead of re-downloading node, bbot and the browsers.
+# nikto and radare2 are deliberately absent: bookworm publishes no such package
+# (checked with apt-cache policy in this base image), and pulling either means an
+# unpinned third-party source, which this file does not do anywhere else. john is
+# packaged in /usr/sbin, which the executor's PATH does not carry, so it gets a link
+# in /usr/local/bin like the pinned binaries.
+RUN set -eux; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      hydra john john-data hashcat wafw00f binwalk foremost steghide \
+      gdb binutils strace dirb smbclient; \
+    rm -rf /var/lib/apt/lists/*; \
+    ln -sf /usr/sbin/john /usr/local/bin/john; \
+    command -v hydra john hashcat wafw00f binwalk foremost steghide gdb strace smbclient >/dev/null; \
+    command -v strings objdump >/dev/null; \
+    test -s /usr/share/dirb/wordlists/common.txt; \
+    test -s /usr/share/john/password.lst
+
+# The image's own python is bare (pip and the stdlib only), so a worker that writes
+# a PoC has to pip install at run time, which fails wherever a program's egress
+# allowlist blocks PyPI - and then the finding cannot be reproduced on the operator's
+# machine either. Preinstall the HTTP/scraping/crypto set and pwntools. bbot keeps its
+# own venv (see above), so this cannot move bbot's dependencies.
+RUN set -eux; \
+    python -m pip install --no-cache-dir \
+      requests beautifulsoup4 lxml websocket-client pycryptodome dnslib uro pwntools; \
+    python -c "import requests, bs4, lxml.etree, websocket, Crypto, dnslib, uro, pwn"
+
 WORKDIR /app
 # Binary compiled from source in the build stage above.
 COPY --from=build /out/artex /app/artex
@@ -279,6 +315,36 @@ RUN chmod +x /app/artex /app/start.sh && mkdir -p -m 0700 /app/keys \
 # when the container runs without docker-compose.yml's no-new-privileges.
 RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 COPY skills/ /app/skills/
+# Skills name repo-relative paths for their vendored payloads (php2shell points at
+# scripts/poc/php2shell/poc/* and lab/setup.sh), but until now the image carried only
+# skills/, so those paths resolved to nothing at run time. Ship scripts/ too.
+# Baked into the image rather than bind-mounted from the checkout: on Windows hosts
+# Defender removes the PHP/Python PoCs from the working tree as soon as they are
+# written (observed quarantining all three files under scripts/poc/php2shell/poc), and a
+# bind mount would then expose an empty directory where the skill expects a payload.
+# The assertion keeps that quiet failure from coming back.
+COPY scripts/ /app/scripts/
+# ...but a COPY only carries what the checkout holds at that instant, and on this machine
+# Defender deletes the PoCs before the build can read them: the first build with that COPY
+# baked in three *zero-byte* files, which the skill then "found" and read as empty. So each
+# payload the skills name is fetched from the pinned commit when the checkout cannot supply
+# it non-empty, and the assertions test size, not mere existence. Not from a release
+# tarball: .gitattributes marks scripts/poc/ as export-ignore, so codeload archives omit it.
+# Override the pin with --build-arg POC_RAW=... when the vendored payloads move.
+ARG POC_RAW=https://raw.githubusercontent.com/BaaRai/ARTEX/38c7477c51636c9221c78683f4aa9c4f08f65c19/scripts/poc/php2shell
+RUN set -eux; \
+    for f in poc/verify_session_injection.py poc/verify_handler_mismatch.py poc/verify_uaf_asan.php lab/setup.sh; do \
+      if [ ! -s "/app/scripts/poc/php2shell/$f" ]; then \
+        echo "$f missing or zero-byte in the checkout (host antivirus?), fetching from $POC_RAW"; \
+        curl -fsSL "$POC_RAW/$f" -o "/app/scripts/poc/php2shell/$f"; \
+      fi; \
+    done; \
+    for f in poc/verify_session_injection.py poc/verify_handler_mismatch.py poc/verify_uaf_asan.php lab/setup.sh; do \
+      test -s "/app/scripts/poc/php2shell/$f"; \
+    done; \
+    python3 -m py_compile /app/scripts/poc/php2shell/poc/verify_session_injection.py \
+                         /app/scripts/poc/php2shell/poc/verify_handler_mismatch.py; \
+    rm -rf /app/scripts/poc/php2shell/poc/__pycache__
 # persistence points: data/ (traffic index, task files, transcripts) and keys/ (jwt.key, secret.key, via ARTEX_JWT_KEY_DIR)
 VOLUME ["/app/data", "/app/keys"]
 EXPOSE 8787 8788
