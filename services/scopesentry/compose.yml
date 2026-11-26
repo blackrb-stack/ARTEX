@@ -1,0 +1,129 @@
+# ScopeSentry (Autumn-27/ScopeSentry) — ASM/recon platform ARTEX drives over MCP.
+# Adapted from upstream single-host-deployment.yml for Docker Desktop on Windows.
+# Two upstream deviations, both deliberate:
+#   1. the scan node no longer uses network_mode: host. Host networking is only
+#      partially supported on Docker Desktop, and upstream relies on it so the scan
+#      node can reach MongoDB/Redis at 127.0.0.1 — here it joins the compose network
+#      and reaches them by service name instead. NET_RAW/NET_ADMIN are added so the
+#      Go scanner can still send raw/SYN probes.
+#   2. MongoDB and Redis are NOT published on the host, and the web/MCP port is
+#      published on loopback only. The server also joins artex_default so ARTEX can
+#      reach it by service name without going through the host at all.
+name: scopesentry
+
+networks:
+  scopesentry-network:
+    name: scopesentry-network
+    driver: bridge
+  # shared network with the ARTEX stack (created by ../docker-compose.yml)
+  artex:
+    name: artex_default
+    external: true
+
+volumes:
+  # named volumes on purpose: a bind mount would put a live MongoDB data directory
+  # under OneDrive, which risks corruption and is slow
+  mongo-data:
+  redis-data:
+  ss-files:
+  ss-images:
+  ss-uploads:
+
+services:
+  mongodb:
+    image: mongo:7.0.28
+    container_name: scopesentry-mongodb
+    restart: always
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: [ "CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - scopesentry-network
+
+  redis:
+    image: redis:7.0.11
+    container_name: scopesentry-redis
+    restart: always
+    command: redis-server --requirepass ${REDIS_PASSWORD}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: [ "CMD-SHELL", "redis-cli --no-auth-warning -a '${REDIS_PASSWORD}' ping | grep -q PONG" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - scopesentry-network
+
+  scope-sentry:
+    image: autumn27/scopesentry:latest
+    container_name: scope-sentry
+    restart: always
+    ports:
+      # loopback only: the web UI and /mcp are reachable from this machine and from
+      # containers on artex_default, not from the LAN
+      - "127.0.0.1:8082:8082"
+    environment:
+      TIMEZONE: Asia/Seoul
+      MONGODB_IP: scopesentry-mongodb
+      MONGODB_PORT: 27017
+      MONGODB_DATABASE: ScopeSentry
+      MONGODB_USER: ${MONGO_INITDB_ROOT_USERNAME}
+      MONGODB_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+      REDIS_IP: scopesentry-redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://127.0.0.1:8082 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+    depends_on:
+      redis:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+    volumes:
+      - ss-files:/opt/ScopeSentry/files
+      - ss-images:/opt/ScopeSentry/images
+      - ss-uploads:/opt/ScopeSentry/uploads
+    networks:
+      - scopesentry-network
+      - artex
+
+  scopesentry-scan:
+    image: autumn27/scopesentry-scan:latest
+    container_name: scopesentry-scan
+    restart: always
+    ulimits:
+      core:
+        soft: 0
+        hard: 0
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    environment:
+      NodeName: artex-node
+      TimeZoneName: Asia/Seoul
+      MONGODB_IP: scopesentry-mongodb
+      MONGODB_PORT: 27017
+      MONGODB_DATABASE: ScopeSentry
+      MONGODB_USER: ${MONGO_INITDB_ROOT_USERNAME}
+      MONGODB_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+      REDIS_IP: scopesentry-redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    depends_on:
+      redis:
+        condition: service_healthy
+      scope-sentry:
+        condition: service_healthy
+    networks:
+      - scopesentry-network

@@ -1,11 +1,45 @@
 ---
 name: scopesentry
-description: "Manage the security scanning platform (projects, tasks, templates, assets, nodes) through the ScopeSentry MCP. Invoke this skill when the task needs ScopeSentry operations: creating scans, querying assets, or reading scan results."
+description: "Asset mapping and recon through the ScopeSentry MCP: create scan tasks (subdomain collection, port scan, fingerprinting, URL crawl, directory brute-force, vulnerability scan), read the assets those scans produced, and look up findings. Invoke this skill when a task needs reconnaissance or previously collected asset data — before attacking a target, and whenever the answer to 'what is actually there' is unknown."
+mcps: ScopeSentry
 ---
 
 # ScopeSentry MCP usage guide
 
 For users with a **deployed ScopeSentry instance**. Connect to the platform through Cursor (or another MCP client); no local source code needed.
+
+## 0. This ARTEX deployment
+
+- The MCP server is registered in ARTEX as `ScopeSentry`
+  (`http://scope-sentry:8082/mcp`, reached by service name on the compose
+  network). Its tools are named `mcp__ScopeSentry__<tool>` — after this skill
+  loads, fetch each schema with SearchExtraTools (for example
+  `select:mcp__ScopeSentry__list_assets`).
+- One scan node is registered: **`artex-node`** (the `node` parameter of
+  `create_scan_task`). Check `list_nodes` with `online_only: true` before
+  creating a task; a task with no online node never runs.
+- Scan templates are pre-built — resolve their ObjectIDs with
+  `list_scan_templates` instead of creating new ones:
+  | template name | modules | use |
+  | --- | --- | --- |
+  | `artex-stage1-subdomain` | SubdomainScan(subfinder), SubdomainSecurity(SubdomainTakeover) | stage 1 of [3.3](#33-full-information-gathering-for-root-domains-two-stages-recommended) |
+  | `artex-stage2-assetmap` | PortScanPreparation, PortScan, PortFingerprint, AssetMapping, AssetHandle, URLScan, WebCrawler, URLSecurity, DirScan | stage 2: what is actually listening and serving |
+  | `artex-vuln-nuclei` | VulnerabilityScan(nuclei) | last, after the asset surface is known |
+- Scan scope rule: create a scan task only against the **authorized in-scope
+  target from the task brief**; never scan or probe anything else, and never
+  widen a target into neighbouring domains, IPs in the same range, or third
+  -party hosts the target merely links to.
+- Recon comes first, in the two-stage shape of [3.3](#33-full-information-gathering-for-root-domains-two-stages-recommended):
+  subdomain collection, then port/asset/vulnerability modules over the
+  subdomains found. Reuse what is already collected — `count_assets` /
+  `list_assets` on the project — instead of rescanning.
+- ARTEX also pulls this platform's assets into its own company/asset model
+  (server-side asset sync), so assets may already be known even when no scan
+  task exists in this session. Query before you scan.
+- One project per target already exists (named after the target, e.g. the root
+  domain). Resolve its ObjectID with `list_projects` / `list_projects_data`,
+  pass it as `bindProject` when creating tasks and as `filter.project` when
+  querying assets — `project` is not searchable through `search`.
 
 ## 1. Preparation
 
