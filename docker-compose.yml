@@ -79,5 +79,68 @@ services:
       - ./skills:/app/skills
     restart: unless-stopped
 
+  # --- sidecars: heavy toolchains kept out of artex:local -------------------
+  # Both are separate images so a metasploit or ghidra change costs one small
+  # rebuild instead of re-running the apt/pip/node layers of artex:local, and so
+  # neither toolchain is present in the image that runs the agent's Bash tool.
+  # They speak MCP over Streamable HTTP: a `stdio` server would be spawned inside
+  # the artex container (server/mcpdiscover.go runs the command as the executor),
+  # which is exactly what these images avoid.
+  # Tool names come out as mcp__<name>__<tool>, and a skill's `mcps:` field gates
+  # them by SERVER NAME, so these must stay named `msf` and `rea`.
+
+  msf:
+    build:
+      context: ./services/msf
+    image: artex-msf:local
+    volumes:
+      # msf4 state (history, workspace, written modules) survives a rebuild.
+      # The sidecar's own postgres + framework database.yml are re-created at
+      # every start (Kali's msfdb is systemctl-based; see entrypoint.sh), so
+      # msf db rows do not persist — ARTEX's postgres is the durable store.
+      - msfdata:/root/.msf4
+      # Shared with the artex container through ./data, so an artifact a worker
+      # downloaded can be loaded as a module/exploit input without a copy.
+      - ./data:/data/share
+    environment:
+      MSF_RPC_USER: ${MSF_RPC_USER:-artex}
+      MSF_RPC_PASS: ${MSF_RPC_PASS:?Please set MSF_RPC_PASS in .env}
+      # Bearer token msfmcpd requires on /mcp; ARTEX sends it back as the
+      # Authorization header (the mcp_servers env map doubles as HTTP headers).
+      MSF_MCP_TOKEN: ${MSF_MCP_TOKEN:?Please set MSF_MCP_TOKEN in .env}
+      # Host names msfmcpd's MCP transport accepts (compose service name). The
+      # mcp gem's rebinding protection is loopback-only by default; see the
+      # sed patch in services/msf/Dockerfile.
+      MSF_MCP_ALLOWED_HOSTS: msf,localhost,127.0.0.1
+    expose:
+      - "9001"    # msfmcpd MCP (Streamable HTTP /mcp). msfrpc stays on
+                  # 127.0.0.1:55553 inside this container, never exposed.
+    restart: unless-stopped
+
+  rea:
+    build:
+      context: ./services/rea
+      args:
+        # Ghidra 12.2 is the version rea's provider bridge is verified against
+        # (12.1 lacks the 4-arg PrototypeModel API). Bump URL in lockstep.
+        GHIDRA_URL: ${GHIDRA_URL:-https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip}
+    image: artex-rea:local
+    environment:
+      REA_MCP_PORT: "9002"
+      # Host header rea accepts on non-loopback binds (compose service name).
+      REA_ALLOWED_HOSTS: rea,localhost,127.0.0.1
+    volumes:
+      - readata:/data
+      # The rea tools open files by path inside THIS container. A worker saves
+      # its target under /app/data/...; the same host directory is mounted here
+      # at /data/share, so the worker rewrites the /app/data prefix to
+      # /data/share — see skills/rea/SKILL.md, section 1.
+      - ./data:/data/share
+    expose:
+      - "9002"    # MCP (Streamable HTTP /mcp)
+    restart: unless-stopped
+
 volumes:
   pgdata:
+  msfdata:
+  readata:

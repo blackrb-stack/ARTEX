@@ -14,6 +14,7 @@ rea opens files on the HOST filesystem, not inside the container. Only files und
 
 Rules:
 - Save or download every target file inside your run directory, with a relative path such as `rea/` (your working directory is the run directory, and it sits under the bind-mounted data directory, so both sides can see it). Do not save to an absolute path outside the run directory: the Write tool refuses it. Files elsewhere in the container are invisible to rea.
+- In this deployment the rea server runs as a compose sidecar that mounts the same data directory at `/data/share`: replace the container data prefix `/app/data` with `/data/share` (e.g. `/app/data/runs/7/rea/app.apk` → `/data/share/runs/7/rea/app.apk`).
 - Always pass the host-side path in rea tool parameters: take the absolute container path of that directory (`pwd` in the run directory, plus `rea/`) and replace the container data directory prefix with the host prefix of the same mount. If open_binary reports the path as missing, you passed a container path: retry with the host-side equivalent of the same mount.
 - Verify the file exists on your side (ls) before opening it with rea.
 

@@ -1,0 +1,51 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# MSF MCP Server - Model Context Protocol server for Metasploit Framework
+#
+# This executable provides a MCP server that exposes Metasploit
+# functionality to AI agents and LLM applications.
+#
+# Copied verbatim from rapid7/metasploit-framework master `msfmcpd`
+# (https://raw.githubusercontent.com/rapid7/metasploit-framework/master/msfmcpd).
+# The Kali metasploit-framework .deb ships lib/msf/core/mcp but not this
+# binstub; placing it back into /usr/share/metasploit-framework re-enables it.
+#
+# Usage:
+#   msfmcpd [options]
+#
+# Options:
+#   --config PATH                Path to configuration file
+#   --enable-logging             Enable file logging with sanitization
+#   --log-file PATH              Log file path (overrides config file)
+#   --user USER                  MSF API username (for MessagePack auth)
+#   --password PASS              MSF API password (for MessagePack auth)
+#   --no-auto-start-rpc          Disable automatic RPC server startup
+#   --mcp-transport TRANSPORT    MCP server transport type ('stdio' or 'http')
+#   --enable-dangerous-actions   Enable dangerous tools (module execute/check,
+#                                session stop/write). Disabled by default.
+#   -h, --help                   Show this help message
+#   -v, --version                Show version information
+#
+# Settings can be overridden by environment variables:
+#   MSF_API_TYPE                Metasploit RPC API connection type ('messagepack' or 'json-rpc')
+#   MSF_API_HOST                Metasploit RPC API host
+#   MSF_API_PORT                Metasploit RPC API port
+#   MSF_API_SSL                 Use SSL for Metasploit RPC API
+#   MSF_API_ENDPOINT            Metasploit RPC API endpoint
+#   MSF_API_USER                Metasploit RPC API username (for MessagePack auth)
+#   MSF_API_PASSWORD            Metasploit RPC API password (for MessagePack auth)
+#   MSF_API_TOKEN               Metasploit RPC API token (for JSON-RPC auth)
+#   MSF_AUTO_START_RPC          Auto-start Metasploit RPC server ('true' or 'false')
+#   MSF_MCP_TRANSPORT           MCP server transport type ('stdio' or 'http')
+#   MSF_MCP_HOST                MCP server host
+#   MSF_MCP_PORT                MCP server port
+
+require 'bundler/setup'
+
+lib_path = File.join(File.dirname(__dir__), 'lib')
+$LOAD_PATH.unshift(lib_path) unless $LOAD_PATH.include?(lib_path)
+
+require 'msf/core/mcp'
+
+Msf::MCP::Application.new(ARGV).run
