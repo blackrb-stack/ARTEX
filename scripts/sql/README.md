@@ -1,4 +1,6 @@
-# Online task-query indexes
+# SQL maintenance scripts
+
+## Online task-query indexes
 
 `20261115-task-query-indexes.sql` adds two PostgreSQL indexes for existing queries:
 
@@ -36,3 +38,13 @@ psql -X -v ON_ERROR_STOP=1 -d <database> -f scripts/sql/20261115-task-query-inde
 ```
 
 The rollback drops only these two indexes, concurrently and only if they exist. Table data is kept. Review the current index definitions before applying it. No application restart is required.
+
+## msf + rea MCP sidecar registration
+
+`20261126-mcp-sidecars.sql` registers the `msf` (msfmcpd) and `rea` MCP sidecars from `docker-compose.yml` in `mcp_servers`, makes them visible to the worker/auto/pentest agents, and unifies those three agents' skill visibility to the full `skills/` set. It is idempotent and needs the sidecar containers up. The msfmcpd bearer token is a required psql variable, never stored in the file:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -v tok="$MSF_MCP_TOKEN" -d <database> -f scripts/sql/20261126-mcp-sidecars.sql
+```
+
+`20261126-mcp-sidecars.rollback.sql` removes the servers, their agent bindings and the unified skill rows. No application restart is required; the server re-reads `mcp_servers` on connect.
