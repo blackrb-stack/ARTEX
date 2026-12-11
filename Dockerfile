@@ -371,9 +371,15 @@ RUN set -eux; \
     semgrep --version; \
     python -m venv /opt/impacket; \
     /opt/impacket/bin/pip install --no-cache-dir "impacket==${IMPACKET_VERSION}"; \
-    for f in /opt/impacket/bin/impacket-*; do ln -sf "$f" /usr/local/bin/"$(basename "$f")"; done; \
+    # impacket 0.12.0's version.py imports pkg_resources, which setuptools>=81 no
+    # longer bundles; pin setuptools<81 in this venv to restore it.
+    /opt/impacket/bin/pip install --no-cache-dir "setuptools<81"; \
+    # PyPI impacket installs its example scripts as <name>.py (the "impacket-"
+    # prefix is a Debian-packaging convention, absent here); link them onto PATH
+    # as impacket-<name> so the documented names resolve.
+    for f in /opt/impacket/bin/*.py; do n="$(basename "$f" .py)"; ln -sf "$f" "/usr/local/bin/impacket-$n"; done; \
     /opt/impacket/bin/python -c "import importlib.metadata as m; print('impacket', m.version('impacket'))"; \
-    impacket-secretsdump -h >/dev/null 2>&1 || true
+    impacket-secretsdump -h >/dev/null
 
 WORKDIR /app
 # Binary compiled from source in the build stage above.
