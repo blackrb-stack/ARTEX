@@ -352,18 +352,21 @@ RUN set -eux; \
 # internal-network / Active Directory gap: SMB/LDAP/WinRM/MSSQL/SSH/RDP... auth,
 # enumeration and spraying over ordinary TCP (impacket) -- no raw sockets, so it
 # runs as the unprivileged executor. See skills/netexec.
-# Both unpinned-latest by default; pass --build-arg to pin for a release image.
+# semgrep: unpinned-latest by default (pass --build-arg to pin for a release).
+# netexec: NetExec has no reliable PyPI distribution ("No matching distribution
+# found for netexec"); upstream ships it from git, so install from the pinned
+# tag. Bump NETEXEC_REF deliberately.
 ARG SEMGREP_VERSION=
-ARG NETEXEC_VERSION=
+ARG NETEXEC_REF=v1.5.1
 RUN set -eux; \
     python -m venv /opt/semgrep; \
     /opt/semgrep/bin/pip install --no-cache-dir "semgrep${SEMGREP_VERSION:+==$SEMGREP_VERSION}"; \
     ln -s /opt/semgrep/bin/semgrep /usr/local/bin/semgrep; \
     semgrep --version; \
     python -m venv /opt/netexec; \
-    /opt/netexec/bin/pip install --no-cache-dir "netexec${NETEXEC_VERSION:+==$NETEXEC_VERSION}"; \
+    /opt/netexec/bin/pip install --no-cache-dir "git+https://github.com/Pennyw0rth/NetExec.git@${NETEXEC_REF}"; \
     ln -s /opt/netexec/bin/nxc /usr/local/bin/nxc; \
-    ln -s /opt/netexec/bin/netexec /usr/local/bin/netexec; \
+    ln -sf /opt/netexec/bin/netexec /usr/local/bin/netexec 2>/dev/null || true; \
     nxc --version
 
 WORKDIR /app
