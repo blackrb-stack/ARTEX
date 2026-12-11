@@ -372,7 +372,7 @@ RUN set -eux; \
     python -m venv /opt/impacket; \
     /opt/impacket/bin/pip install --no-cache-dir "impacket==${IMPACKET_VERSION}"; \
     for f in /opt/impacket/bin/impacket-*; do ln -sf "$f" /usr/local/bin/"$(basename "$f")"; done; \
-    /opt/impacket/bin/python -c "import impacket; print('impacket', impacket.__version__)"; \
+    /opt/impacket/bin/python -c "import importlib.metadata as m; print('impacket', m.version('impacket'))"; \
     impacket-secretsdump -h >/dev/null 2>&1 || true
 
 WORKDIR /app
