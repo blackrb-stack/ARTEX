@@ -348,35 +348,32 @@ RUN set -eux; \
 # semgrep (LGPL-2.1) in its own venv -- like bbot, so it cannot disturb the
 # image python. Registry rules download at run time; for an offline/air-gapped
 # deployment, ship a rules pack and run with `--config <dir>` (see skill).
-# netexec (BSD-2-Clause, the maintained successor to CrackMapExec) fills the
-# internal-network / Active Directory gap: SMB/LDAP/WinRM/MSSQL/SSH/RDP... auth,
-# enumeration and spraying over ordinary TCP (impacket) -- no raw sockets, so it
-# runs as the unprivileged executor. See skills/netexec.
+# impacket fills the internal-network / Active Directory gap: SMB/LDAP/WinRM/
+# MSSQL/Kerberos/DCOM over ordinary TCP -- no raw sockets, so it runs as the
+# unprivileged executor. It ships a suite of example scripts
+# (impacket-secretsdump, impacket-GetUserSPNs, impacket-GetNPUsers,
+# impacket-psexec, impacket-wmiexec, impacket-smbclient, impacket-ntlmrelayx,
+# impacket-lookupsid, ...) that cover the core AD/SMB workflow. See
+# skills/impacket.
+# NetExec (the CrackMapExec successor) was the first choice, but its pyproject
+# declares git (direct-URL) dependencies (certipy-ad, oscrypto, ...) that pip
+# will not resolve cleanly into a built wheel ("certipy-ad ... unavailable"),
+# so it is deferred. Impacket is the battle-tested foundation NetExec builds on
+# and installs cleanly from PyPI; license: Apache-1.1-style (Fortra/SecureAuth),
+# commercial use OK with attribution.
 # semgrep: unpinned-latest by default (pass --build-arg to pin for a release).
-# netexec: NetExec has no reliable PyPI distribution ("No matching distribution
-# found for netexec"); upstream ships it from git, pinned to a release tag.
-# Its pyproject declares four git (direct-URL) dependencies -- certipy-ad,
-# impacket, oscrypto, pynfsclient. A built wheel cannot carry those URLs, so
-# pip would look for them on PyPI and fail ("certipy-ad ... unavailable"); they
-# must be given as TOP-LEVEL requirements here, exactly as NetExec pins them
-# (unpinned git, like upstream). Bump NETEXEC_REF deliberately.
 ARG SEMGREP_VERSION=
-ARG NETEXEC_REF=v1.5.1
+ARG IMPACKET_VERSION=0.12.0
 RUN set -eux; \
     python -m venv /opt/semgrep; \
     /opt/semgrep/bin/pip install --no-cache-dir "semgrep${SEMGREP_VERSION:+==$SEMGREP_VERSION}"; \
     ln -s /opt/semgrep/bin/semgrep /usr/local/bin/semgrep; \
     semgrep --version; \
-    python -m venv /opt/netexec; \
-    /opt/netexec/bin/pip install --no-cache-dir \
-      "certipy-ad @ git+https://github.com/Pennyw0rth/Certipy" \
-      "impacket @ git+https://github.com/fortra/impacket" \
-      "oscrypto @ git+https://github.com/wbond/oscrypto" \
-      "pynfsclient @ git+https://github.com/Pennyw0rth/NfsClient" \
-      "git+https://github.com/Pennyw0rth/NetExec.git@${NETEXEC_REF}"; \
-    ln -s /opt/netexec/bin/nxc /usr/local/bin/nxc; \
-    ln -sf /opt/netexec/bin/netexec /usr/local/bin/netexec 2>/dev/null || true; \
-    nxc --version
+    python -m venv /opt/impacket; \
+    /opt/impacket/bin/pip install --no-cache-dir "impacket==${IMPACKET_VERSION}"; \
+    for f in /opt/impacket/bin/impacket-*; do ln -sf "$f" /usr/local/bin/"$(basename "$f")"; done; \
+    /opt/impacket/bin/python -c "import impacket; print('impacket', impacket.__version__)"; \
+    impacket-secretsdump -h >/dev/null 2>&1 || true
 
 WORKDIR /app
 # Binary compiled from source in the build stage above.
