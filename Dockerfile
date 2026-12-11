@@ -301,6 +301,71 @@ RUN set -eux; \
       requests beautifulsoup4 lxml websocket-client pycryptodome dnslib uro pwntools; \
     python -c "import requests, bs4, lxml.etree, websocket, Crypto, dnslib, uro, pwn"
 
+# ------------------------------------------- source & supply-chain scanners ---
+# White-box / supply-chain gap vs. HexStrike-class agents: SAST (semgrep),
+# secret scanning (gitleaks) and SCA/IaC/image/fs vuln (trivy). See
+# skills/source-scan. All three only read files or pull registries over HTTPS —
+# no raw sockets or root — so they run fine as the unprivileged executor.
+#
+# gitleaks (MIT) and trivy (Apache-2.0) ship goreleaser archives. Asset and
+# checksum-file names come straight from each project's .goreleaser.yml
+# (gitleaks: default name_template + replacements amd64->x64; trivy:
+# Linux-64bit / Linux-ARM64). The release's own *_checksums.txt is downloaded
+# from the SAME pinned tag and the archive is verified against it, so a
+# tampered mirror cannot swap the binary. Bump VERSION deliberately.
+ARG GITLEAKS_VERSION=8.30.1
+ARG TRIVY_VERSION=0.76.1
+ARG GOBUSTER_VERSION=3.8.2
+RUN set -eux; \
+    gh=https://github.com; cd /tmp; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) GL_ARCH=x64;   TV_ARCH=Linux-64bit; GB_ARCH=x86_64 ;; \
+      arm64) GL_ARCH=arm64; TV_ARCH=Linux-ARM64; GB_ARCH=arm64  ;; \
+      *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    verify() { grep " $1\$" "$2" | sha256sum -c -; }; \
+    # gitleaks (MIT) -- secret scanning
+    gl="gitleaks_${GITLEAKS_VERSION}_linux_${GL_ARCH}.tar.gz"; \
+    curl -fsSL -O "$gh/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${gl}"; \
+    curl -fsSL -O "$gh/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_checksums.txt"; \
+    verify "$gl" "gitleaks_${GITLEAKS_VERSION}_checksums.txt"; \
+    tar -xzf "$gl" gitleaks; install -m 0755 gitleaks /usr/local/bin/gitleaks; \
+    # trivy (Apache-2.0) -- SCA / IaC / image / filesystem vuln
+    tv="trivy_${TRIVY_VERSION}_${TV_ARCH}.tar.gz"; \
+    curl -fsSL -O "$gh/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${tv}"; \
+    curl -fsSL -O "$gh/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_checksums.txt"; \
+    verify "$tv" "trivy_${TRIVY_VERSION}_checksums.txt"; \
+    tar -xzf "$tv" trivy; install -m 0755 trivy /usr/local/bin/trivy; \
+    # gobuster (Apache-2.0) -- directory / DNS / vhost brute (unprivileged)
+    gb="gobuster_Linux_${GB_ARCH}.tar.gz"; \
+    curl -fsSL -O "$gh/OJ/gobuster/releases/download/v${GOBUSTER_VERSION}/${gb}"; \
+    curl -fsSL -O "$gh/OJ/gobuster/releases/download/v${GOBUSTER_VERSION}/gobuster_${GOBUSTER_VERSION}_checksums.txt"; \
+    verify "$gb" "gobuster_${GOBUSTER_VERSION}_checksums.txt"; \
+    tar -xzf "$gb" gobuster; install -m 0755 gobuster /usr/local/bin/gobuster; \
+    rm -f /tmp/*.tar.gz /tmp/*_checksums.txt; \
+    gitleaks version; trivy --version; gobuster version >/dev/null 2>&1 || true
+
+# semgrep (LGPL-2.1) in its own venv -- like bbot, so it cannot disturb the
+# image python. Registry rules download at run time; for an offline/air-gapped
+# deployment, ship a rules pack and run with `--config <dir>` (see skill).
+# netexec (BSD-2-Clause, the maintained successor to CrackMapExec) fills the
+# internal-network / Active Directory gap: SMB/LDAP/WinRM/MSSQL/SSH/RDP... auth,
+# enumeration and spraying over ordinary TCP (impacket) -- no raw sockets, so it
+# runs as the unprivileged executor. See skills/netexec.
+# Both unpinned-latest by default; pass --build-arg to pin for a release image.
+ARG SEMGREP_VERSION=
+ARG NETEXEC_VERSION=
+RUN set -eux; \
+    python -m venv /opt/semgrep; \
+    /opt/semgrep/bin/pip install --no-cache-dir "semgrep${SEMGREP_VERSION:+==$SEMGREP_VERSION}"; \
+    ln -s /opt/semgrep/bin/semgrep /usr/local/bin/semgrep; \
+    semgrep --version; \
+    python -m venv /opt/netexec; \
+    /opt/netexec/bin/pip install --no-cache-dir "netexec${NETEXEC_VERSION:+==$NETEXEC_VERSION}"; \
+    ln -s /opt/netexec/bin/nxc /usr/local/bin/nxc; \
+    ln -s /opt/netexec/bin/netexec /usr/local/bin/netexec; \
+    nxc --version
+
 WORKDIR /app
 # Binary compiled from source in the build stage above.
 COPY --from=build /out/artex /app/artex
